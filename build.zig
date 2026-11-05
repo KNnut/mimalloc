@@ -31,8 +31,6 @@ pub fn build(b: *std.Build) !void {
         "-Wno-unknown-pragmas",
         "-fvisibility=hidden",
         "-Wstrict-prototypes",
-        "-Wno-static-in-inline",
-        "-Wno-date-time",
         "-fno-builtin-malloc",
     });
 
@@ -43,80 +41,34 @@ pub fn build(b: *std.Build) !void {
         try cflags.append(b.allocator, "-ftls-model=initial-exec");
     }
 
-    // https://github.com/microsoft/mimalloc/issues/1134
-    if (target.result.os.tag == .wasi)
-        mod.addCMacro("mi_align_up_ptr", "_mi_align_up_ptr");
+    if (target.result.cpu.arch.endian() == .big)
+        mod.addCMacro("MI_BIG_ENDIAN", "1");
 
-    {
-        const secure = b.option(
-            SecureLevel,
-            "secure",
-            "Security mitigations",
-        );
+    mod.addCMacro("MI_HAS_UNISTDH", "1");
 
-        const debug = b.option(
-            DebugLevel,
-            "debug",
-            "Assertion and invariant checking",
-        );
+    if (b.option(SecureLevel, "secure", "Security mitigations")) |secure|
+        mod.addCMacro("MI_SECURE", b.fmt("{d}", .{secure}));
 
-        const stat = b.option(
-            StatLevel,
-            "stat",
-            "Statistics",
-        );
+    if (b.option(DebugLevel, "debug", "Assertion and invariant checking")) |debug|
+        mod.addCMacro("MI_DEBUG", b.fmt("{d}", .{debug}));
 
-        const flags = .{ secure, debug, stat };
-        const macros = .{ "SECURE", "DEBUG", "STATS" };
+    if (b.option(StatLevel, "stat", "Statistics")) |stat|
+        mod.addCMacro("MI_STATS", b.fmt("{d}", .{stat}));
 
-        inline for (flags, macros) |flag, macro|
-            if (flag) |level|
-                mod.addCMacro("MI_" ++ macro, b.fmt("{d}", .{level}));
-    }
+    if (b.option(bool, "xmalloc", "abort() call on memory allocation failure by default") orelse false)
+        mod.addCMacro("MI_XMALLOC", "1");
 
-    {
-        const xmalloc = b.option(
-            bool,
-            "xmalloc",
-            "abort() call on memory allocation failure by default",
-        ) orelse false;
+    if (b.option(bool, "show-errors", "Printing of error and warning messages by default") orelse (optimize == .debug))
+        mod.addCMacro("MI_SHOW_ERRORS", "1");
 
-        const show_errors = b.option(
-            bool,
-            "show-errors",
-            "Printing of error and warning messages by default",
-        ) orelse (optimize == .debug);
+    if (b.option(bool, "guarded", "Guard pages behind certain object allocations") orelse (optimize == .debug))
+        mod.addCMacro("MI_GUARDED", "1");
 
-        const guarded = b.option(
-            bool,
-            "guarded",
-            "Guard pages behind certain object allocations",
-        ) orelse (optimize == .debug);
+    if (b.option(bool, "simd", "Use SIMD instructions if available") orelse false)
+        mod.addCMacro("MI_OPT_SIMD", "1");
 
-        const simd = b.option(
-            bool,
-            "simd",
-            "Use SIMD instructions if available",
-        ) orelse false;
-
-        const flags = .{ xmalloc, show_errors, guarded, simd };
-        const macros = .{ "XMALLOC", "SHOW_ERRORS", "GUARDED", "OPT_SIMD" };
-
-        inline for (flags, macros) |flag, macro|
-            if (flag)
-                mod.addCMacro("MI_" ++ macro, "1");
-    }
-
-    {
-        const padding = b.option(
-            bool,
-            "padding",
-            "Explicit padding of heap blocks",
-        );
-
-        if (padding) |f|
-            mod.addCMacro("MI_PADDING", if (f) "1" else "0");
-    }
+    if (b.option(bool, "padding", "Explicit padding of heap blocks")) |padding|
+        mod.addCMacro("MI_PADDING", if (padding) "1" else "0");
 
     mod.addCSourceFile(.{
         .language = .c,
@@ -124,13 +76,7 @@ pub fn build(b: *std.Build) !void {
         .flags = cflags.items,
     });
 
-    const object = b.option(
-        bool,
-        "object",
-        "Single object file",
-    ) orelse false;
-
-    if (object) {
+    if (b.option(bool, "object", "Single object file") orelse false) {
         const obj = b.addObject(.{
             .name = "mimalloc",
             .root_module = mod,
@@ -159,10 +105,10 @@ const StatLevel = enum(u8) {
 
 const SecureLevel = enum(u8) {
     off = 0,
-    low = 1,
-    medium = 2,
-    high = 3,
-    full = 4,
+    basic = 1,
+    checked = 2,
+    on = 4,
+    full = 5,
 };
 
 const DebugLevel = enum(u8) {
